@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="spadeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4a4a6a"/>
+      <stop offset="50%" stop-color="#1a1a2e"/>
+      <stop offset="100%" stop-color="#0d0d1a"/>
+    </linearGradient>
+    <radialGradient id="spadeShine" cx="35%" cy="30%" r="50%">
+      <stop offset="0%" stop-color="#8888aa" stop-opacity="0.6"/>
+      <stop offset="100%" stop-color="#1a1a2e" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path d="M50 8 C20 35 5 55 12 72 C18 86 35 82 44 74 C42 82 40 90 36 95 L64 95 C60 90 58 82 56 74 C65 82 82 86 88 72 C95 55 80 35 50 8Z" fill="url(#spadeGrad)" stroke="#0a0a14" stroke-width="2"/>
+  <path d="M50 8 C20 35 5 55 12 72 C18 86 35 82 44 74 C42 82 40 90 36 95 L64 95 C60 90 58 82 56 74 C65 82 82 86 88 72 C95 55 80 35 50 8Z" fill="url(#spadeShine)"/>
+</svg>

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="diamondGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff6b6b"/>
+      <stop offset="50%" stop-color="#d42a2a"/>
+      <stop offset="100%" stop-color="#8b1a1a"/>
+    </linearGradient>
+    <radialGradient id="diamondShine" cx="35%" cy="30%" r="45%">
+      <stop offset="0%" stop-color="#ffaaaa" stop-opacity="0.6"/>
+      <stop offset="100%" stop-color="#d42a2a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path d="M50 5 L92 50 L50 95 L8 50 Z" fill="url(#diamondGrad)" stroke="#6b1010" stroke-width="2.5"/>
+  <path d="M50 5 L92 50 L50 95 L8 50 Z" fill="url(#diamondShine)"/>
+  <path d="M50 12 L84 50 L50 88" fill="none" stroke="#ff9999" stroke-width="1" opacity="0.3"/>
+</svg>

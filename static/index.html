@@ -1,0 +1,2018 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>高级水果机游戏</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+
+<body>
+  <main class="machine" aria-label="水果机游戏面板">
+    <section class="score-row" aria-label="分数显示">
+      <div class="display-panel">
+        <span class="display-label">得分</span>
+        <div id="scoreDisplay" class="display">0</div>
+      </div>
+      <div class="jp">JP</div>
+      <div class="display-panel">
+        <span class="display-label">余额</span>
+        <div id="balanceDisplay" class="display">0</div>
+      </div>
+    </section>
+
+    <section id="playfield" class="playfield" aria-label="水果机圆圈区域">
+      <div class="oval outer-rail"></div>
+      <div class="oval inner-rail"></div>
+      <div id="outerRing" class="ring ring-outer"></div>
+      <div id="middleRing" class="ring ring-middle"></div>
+
+      <div class="center-stack" aria-label="中间显示区">
+        <div id="multiplierDisplay" class="big-led">0</div>
+      </div>
+
+      <div id="bottomControls" class="bottom-controls" aria-label="下方四个圆圈"></div>
+    </section>
+
+    <section class="action-row" aria-label="操作区">
+      <!-- boss
+      <label class="boss-control">
+        <span>老板模式</span>
+        <input id="bossTargetInput" type="number" min="1" max="24" placeholder="1-24" />
+      </label>
+      <label class="boss-control">
+        <span>中间老板</span>
+        <input id="bossMiddleInput" type="number" min="1" max="8" placeholder="1-8" />
+      </label>
+      -->
+      <!--
+      <button id="chantButton" class="chant-button" type="button">唱灯测试</button>
+      -->
+      <!--
+      <button id="speedButton" class="speed-button" type="button">2倍速</button>
+      -->
+      <button id="spinButton" class="spin-button" type="button">开始</button>
+      <button id="autoButton" class="auto-button" type="button">正常</button>
+      <button id="addBalanceBtn" class="add-balance-btn" type="button">+1000</button>
+    </section>
+
+    <section class="suit-bet-row" id="suitBetRow" aria-label="花色押注区"></section>
+
+    <section class="bet-row" id="betRow" aria-label="押注区"></section>
+  </main>
+
+  <script>
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const soundBuffers = {};
+    const tickPool = [];
+    const TICK_POOL_SIZE = 6;
+    let tickPoolIndex = 0;
+
+    async function loadSound(name, ext = "wav") {
+      try {
+        const resp = await fetch(`./sounds/${name}.${ext}`);
+        if (!resp.ok) { console.warn(`Sound '${name}' fetch failed: ${resp.status}`); return; }
+        const buf = await resp.arrayBuffer();
+        soundBuffers[name] = await audioCtx.decodeAudioData(buf);
+      } catch (err) {
+        console.warn(`Sound '${name}' error:`, err.message);
+      }
+    }
+
+    async function initSounds() {
+      const wavNames = ["tick", "stop", "score", "spotlight", "win", "chant", "feature", "train", "bet", "button"];
+      const mp3Names = ["paodeng", "jp", "tingliu", "shedeng1", "tingliu2", "shedeng2", "kitten_fill", "kitten_flash", "kitten_stay", "middle_move", "train_run"];
+      await Promise.all([
+        ...wavNames.map(n => loadSound(n, "wav")),
+        ...mp3Names.map(n => loadSound(n, "mp3")),
+      ]);
+      for (let i = 0; i < TICK_POOL_SIZE; i++) {
+        tickPool.push({ source: null, gain: null });
+      }
+    }
+
+    function playSound(name, volume = 0.5, loop = false) {
+      const buf = soundBuffers[name];
+      if (!buf) return null;
+      const source = audioCtx.createBufferSource();
+      source.buffer = buf;
+      source.loop = loop;
+      const gain = audioCtx.createGain();
+      gain.gain.value = volume;
+      source.connect(gain);
+      gain.connect(audioCtx.destination);
+      source.start();
+      return { source, gain, stop: () => { try { source.stop(); } catch (_) {} } };
+    }
+
+    function playTick(volume = 0.25) {
+      const buf = soundBuffers["tick"];
+      if (!buf) return;
+      const entry = tickPool[tickPoolIndex];
+      try { entry.source && entry.source.stop(); } catch (_) {}
+      const source = audioCtx.createBufferSource();
+      source.buffer = buf;
+      const gain = audioCtx.createGain();
+      gain.gain.value = volume;
+      source.connect(gain);
+      gain.connect(audioCtx.destination);
+      source.start();
+      entry.source = source;
+      entry.gain = gain;
+      tickPoolIndex = (tickPoolIndex + 1) % TICK_POOL_SIZE;
+    }
+
+    let soundEnabled = true;
+    function sfx(name, volume = 0.5) {
+      if (!soundEnabled) return;
+      if (audioCtx.state === "suspended") { audioCtx.resume(); }
+      if (name === "tick") { playTick(volume); return; }
+      return playSound(name, volume);
+    }
+
+    document.addEventListener("click", () => {
+      if (audioCtx.state === "suspended") audioCtx.resume();
+    }, { once: true });
+
+    initSounds();
+
+    const outerItems = [
+      { name: "钻石X100", src: "diamond-bonus.png", value: "X100", bonus: "diamond" },
+      { name: "BARX50", src: "bar-stack.png", value: "X50", bonus: "bar" },
+      { name: "苹果", src: "apple.png" },
+      { name: "大芒果", src: "mango.png", size: "large" },
+      { name: "大西瓜", src: "watermelon.png", size: "large" },
+      { name: "小西瓜", src: "watermelon.png", size: "small" },
+      { name: "黄金", src: "gold.png" },
+      { name: "苹果", src: "apple.png" },
+      { name: "小橘子", src: "orange.png", size: "small" },
+      { name: "大橘子", src: "orange.png", size: "large" },
+      { name: "大铃铛", src: "bell.png", size: "large" },
+      { name: "小七七", src: "seven.png", size: "small" },
+      { name: "超全功能", src: "full-power.png" },
+      { name: "大七七", src: "seven.png", size: "large" },
+      { name: "小芒果", src: "mango.png", size: "small" },
+      { name: "大芒果", src: "mango.png", size: "large" },
+      { name: "大双星", src: "double-star.png", size: "large" },
+      { name: "小双星", src: "double-star.png", size: "small" },
+      { name: "黄金", src: "gold.png" },
+      { name: "苹果", src: "apple.png" },
+      { name: "小铃铛", src: "bell.png", size: "small" },
+      { name: "大橘子", src: "orange.png", size: "large" },
+      { name: "大铃铛", src: "bell.png", size: "large" },
+      { name: "BARX25", src: "bar-stack.png", value: "X25", bonus: "bar" }
+    ];
+
+    const middleItems = ["开火车", "大三元", "大四喜", "小三元", "同花大顺", "送彩金", "九莲宝灯", "大满贯"];
+    const middleFeatureWeights = [29, 14, 22, 18, 5, 6, 4, 2];
+    const controlItems = [
+      { name: "黑桃", src: "spade.png" },
+      { name: "红心", src: "heart.png" },
+      { name: "梅花", src: "club.png" },
+      { name: "方块", src: "diamond.png" },
+    ];
+    const chantTargetWeights = [
+      { number: 1, weight: 0.05 },
+      { number: 2, weight: 0.10 },
+      { number: 13, weight: 0.65 },
+      { number: 24, weight: 0.20 },
+    ];
+    const spotlightTriggerNumbers = [1, 2, 7, 19, 24];
+    const smallFruitTargetNumbers = [3, 6, 8, 9, 12, 15, 18, 20, 21];
+    const diamondSpotlightTargetNumbers = [3, 8, 20, 9, 15, 21, 6, 12, 18];
+    const bigFruitTargetNumbers = [4, 5, 10, 11, 14, 16, 17, 22, 23];
+    const giftBonusTargetNumbers = [3, 4, 5, 6, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 20, 21, 22, 23];
+    const kittenTransformTriggerNumbers = [2, 7, 19, 24, 6, 9, 12, 15, 18, 21];
+
+    const suitBetConfigs = [
+      { key: "spade", name: "黑桃", src: "spade.png" },
+      { key: "heart", name: "红心", src: "heart.png" },
+      { key: "club", name: "梅花", src: "club.png" },
+      { key: "diamond", name: "方块", src: "diamond.png" },
+    ];
+
+    // ====== 游戏赔率配置 ======
+    // 正常跑灯只在这 11 格中权重抽取（苹果+小水果+黄金）
+    // 大水果/BAR/钻石/超全功能 仅通过 唱灯/射灯/中间功能 触发
+    const NORMAL_SPIN_SLOTS = [3, 6, 7, 8, 9, 12, 15, 18, 19, 20, 21];
+    const NORMAL_SPIN_WEIGHTS = [
+      8,   // 3:  苹果（×3）
+      12,  // 6:  小西瓜（×2）
+      4,   // 7:  黄金（触发射灯）
+      8,   // 8:  苹果（×3）
+      12,  // 9:  小橘子（×2）
+      12,  // 12: 小七七（×2）
+      12,  // 15: 小芒果（×2）
+      12,  // 18: 小双星（×2）
+      4,   // 19: 黄金（触发射灯）
+      8,   // 20: 苹果（×3）
+      12,  // 21: 小铃铛（×2）
+    ];
+    // 动态唱灯概率：用余额滑动窗口看净变化
+    // 输得多→多发唱灯（吐币），赢得多→少发唱灯（吃币）
+    const SPIN_HISTORY_SIZE = 8;
+    function getChantProbability() {
+      if (balanceHistory.length < 3) return 0.10;
+      const recent = balanceHistory.slice(-SPIN_HISTORY_SIZE);
+      const net = recent[recent.length - 1] - recent[0];
+      if (net < -80) return 0.35;
+      if (net < -40) return 0.25;
+      if (net < -15) return 0.18;
+      if (net > 60) return 0.05;
+      if (net > 30) return 0.07;
+      return 0.10;
+    }
+    const SUIT_MULTIPLIER = 4;
+    const KITTEN_CHAIN_PROBS = [1, 0.1, 0.05];
+    const KITTEN_TRANSFORM_CHANCE = 0.4;
+    function getKittenChance(isSpotlight) {
+      const activeBets = Object.values(betAmounts).filter(v => v > 0).length;
+      if (isSpotlight) {
+        if (activeBets === 1) return 0.50;
+        if (activeBets === 2) return 0.45;
+        if (activeBets === 3) return 0.40;
+        return 0.35;
+      }
+      if (activeBets === 1) return 0.65;
+      if (activeBets === 2) return 0.55;
+      if (activeBets === 3) return 0.40;
+      return 0.30;
+    }
+
+    function weightedTargetIndex(weights) {
+      const total = weights.reduce((s, w) => s + w, 0);
+      let roll = Math.random() * total;
+      for (let i = 0; i < weights.length; i++) {
+        roll -= weights[i];
+        if (roll <= 0) return i;
+      }
+      return weights.length - 1;
+    }
+
+    const betConfigs = [
+      { key: "bar", name: "BAR", src: "bar-stack.png" },
+      { key: "seven", name: "七七", src: "seven.png" },
+      { key: "doubleStar", name: "双星", src: "double-star.png" },
+      { key: "watermelon", name: "西瓜", src: "watermelon.png" },
+      { key: "bell", name: "铃铛", src: "bell.png" },
+      { key: "mango", name: "芒果", src: "mango.png" },
+      { key: "orange", name: "橘子", src: "orange.png" },
+      { key: "apple", name: "苹果", src: "apple.png" },
+    ];
+
+    const fruitBetTypes = [
+      null,          // 0: 钻石X100
+      "bar",         // 1: BARX50
+      "apple",       // 2: 苹果
+      "mango",       // 3: 大芒果
+      "watermelon",  // 4: 大西瓜
+      "watermelon",  // 5: 小西瓜
+      null,          // 6: 黄金
+      "apple",       // 7: 苹果
+      "orange",      // 8: 小橘子
+      "orange",      // 9: 大橘子
+      "bell",        // 10: 大铃铛
+      "seven",       // 11: 小七七
+      null,          // 12: 超全功能
+      "seven",       // 13: 大七七
+      "mango",       // 14: 小芒果
+      "mango",       // 15: 大芒果
+      "doubleStar",  // 16: 大双星
+      "doubleStar",  // 17: 小双星
+      null,          // 18: 黄金
+      "apple",       // 19: 苹果
+      "bell",        // 20: 小铃铛
+      "orange",      // 21: 大橘子
+      "bell",        // 22: 大铃铛
+      "bar",         // 23: BARX25
+    ];
+
+    const kittenSmallThreeNumbers = [9, 15, 21];
+    const kittenBigThreeNumbers = [6, 12, 18];
+    const smallThreeBigFruitNumbers = [4, 10, 11, 16, 22, 23];
+    const bigThreeBigFruitNumbers = [5, 14, 17];
+    const fallbackPayouts = [
+      { payout_type: "none", multiplier: null },           // 0: 钻石X100（触发）
+      { payout_type: "fixed", multiplier: 40 },             // 1: BARX40
+      { payout_type: "fixed", multiplier: 3 },              // 2: 苹果
+      { payout_type: "fixed", multiplier: 10 },             // 3: 大芒果
+      { payout_type: "fixed", multiplier: 20 },             // 4: 大西瓜
+      { payout_type: "fixed", multiplier: 2 },              // 5: 小西瓜
+      { payout_type: "none", multiplier: null },            // 6: 黄金（触发）
+      { payout_type: "fixed", multiplier: 3 },              // 7: 苹果
+      { payout_type: "fixed", multiplier: 2 },              // 8: 小橘子
+      { payout_type: "fixed", multiplier: 10 },             // 9: 大橘子
+      { payout_type: "fixed", multiplier: 10 },             // 10: 大铃铛
+      { payout_type: "fixed", multiplier: 2 },              // 11: 小七七
+      { payout_type: "none", multiplier: null },            // 12: 超全功能（触发）
+      { payout_type: "fixed", multiplier: 20 },             // 13: 大七七
+      { payout_type: "fixed", multiplier: 2 },              // 14: 小芒果
+      { payout_type: "fixed", multiplier: 10 },             // 15: 大芒果
+      { payout_type: "fixed", multiplier: 20 },             // 16: 大双星
+      { payout_type: "fixed", multiplier: 2 },              // 17: 小双星
+      { payout_type: "none", multiplier: null },            // 18: 黄金（触发）
+      { payout_type: "fixed", multiplier: 3 },              // 19: 苹果
+      { payout_type: "fixed", multiplier: 2 },              // 20: 小铃铛
+      { payout_type: "fixed", multiplier: 10 },             // 21: 大橘子
+      { payout_type: "fixed", multiplier: 10 },             // 22: 大铃铛
+      { payout_type: "fixed", multiplier: 20 },             // 23: BARX20
+    ];
+
+    const scoreDisplay = document.getElementById("scoreDisplay");
+    const balanceDisplay = document.getElementById("balanceDisplay");
+    const jpElement = document.querySelector(".jp");
+    const multiplierDisplay = document.getElementById("multiplierDisplay");
+    const spinButton = document.getElementById("spinButton");
+    const bossTargetInput = null;
+    const bossMiddleInput = null;
+    const chantButton = null;
+    const speedButton = null;
+    const autoButton = document.getElementById("autoButton");
+
+
+    let currentIndex = 0;
+    let currentBottomIndex = 0;
+    let bottomDirection = 1;
+    let isRunning = false;
+    let pendingScore = 0;
+    let balance = 200;
+    let payoutRules = fallbackPayouts;
+    let heldIndexes = [];
+    let trainIndexes = [];
+    let transformIndexes = [];
+    let forceChantSpin = false;
+    let speedMultiplier = 1;
+    let yellowFlashInterval = null;
+    let autoMode = false;
+    let autoSpinActive = false;
+    let previousBets = null;
+    let betAmounts = { apple: 0, orange: 0, mango: 0, bell: 0, watermelon: 0, doubleStar: 0, seven: 0, bar: 0 };
+    let suitBetAmounts = { spade: 0, heart: 0, club: 0, diamond: 0 };
+    let balanceHistory = [];
+
+    function buildOuterCircles() {
+      const container = document.getElementById("outerRing");
+      container.textContent = "";
+
+      return outerItems.map((item, index) => {
+        const cell = document.createElement("button");
+        cell.className = `circle symbol-circle ${item.size || "normal"} ${item.bonus || ""} ${index === 0 ? "active" : ""}`;
+        cell.type = "button";
+        cell.setAttribute("aria-label", `${index + 1}号圆圈：${item.name}`);
+
+        const image = document.createElement("img");
+        image.className = "slot-icon";
+        image.src = `./assets/${item.src}`;
+        image.alt = item.name;
+        image.onerror = () => {
+          cell.classList.add("image-missing");
+          cell.dataset.fallback = item.name;
+        };
+        image.onload = () => {
+          cell.classList.remove("image-missing");
+        };
+        cell.appendChild(image);
+
+        if (item.value) {
+          const value = document.createElement("span");
+          value.className = "icon-value";
+          value.textContent = item.value;
+          cell.appendChild(value);
+        }
+
+        container.appendChild(cell);
+        return cell;
+      });
+    }
+
+    function startHoldRepeat(callback) {
+      let timer = null;
+      let speed = 280;
+
+      function step() {
+        callback();
+        speed = Math.max(40, Math.floor(speed * 0.88));
+        timer = setTimeout(step, speed);
+      }
+
+      function begin() {
+        callback();
+        timer = setTimeout(step, 360);
+      }
+
+      function end() {
+        clearTimeout(timer);
+        timer = null;
+        speed = 280;
+      }
+
+      return { begin, end };
+    }
+
+    function applyBetChange(panel, key, delta) {
+      const newAmount = betAmounts[key] + delta;
+      if (newAmount < 0 || newAmount > 99999) return;
+      if (delta > 0 && balance < delta) return;
+      betAmounts[key] = newAmount;
+      balance -= delta;
+      balanceDisplay.textContent = String(balance);
+      updateBetPanel(panel, key);
+      sfx("bet", 0.2);
+    }
+
+    function updateBetFromInput(panel, key, inputEl) {
+      let newVal = Number.parseInt(inputEl.value, 10);
+      if (Number.isNaN(newVal)) newVal = 0;
+      newVal = Math.max(0, Math.min(99999, newVal));
+      const oldVal = betAmounts[key];
+      const delta = newVal - oldVal;
+      if (delta > 0 && balance < delta) {
+        newVal = oldVal + balance;
+      }
+      const actualDelta = newVal - oldVal;
+      betAmounts[key] = newVal;
+      balance -= actualDelta;
+      balanceDisplay.textContent = String(balance);
+      inputEl.value = String(newVal);
+      updateBetPanel(panel, key);
+    }
+
+    function buildSuitBetRow() {
+      const container = document.getElementById("suitBetRow");
+      container.textContent = "";
+
+      suitBetConfigs.forEach((config) => {
+        const panel = document.createElement("div");
+        panel.className = "bet-panel suit-bet-panel";
+
+        const image = document.createElement("img");
+        image.className = "bet-icon";
+        image.src = `./assets/${config.src}`;
+        image.alt = config.name;
+        panel.appendChild(image);
+
+        const label = document.createElement("span");
+        label.className = "bet-label";
+        label.textContent = `${config.name} X4`;
+        panel.appendChild(label);
+
+        const controls = document.createElement("div");
+        controls.className = "bet-controls";
+
+        const amount = document.createElement("input");
+        amount.className = "bet-amount";
+        amount.type = "number";
+        amount.min = "0";
+        amount.max = "99999";
+        amount.value = "0";
+        amount.inputMode = "numeric";
+        amount.addEventListener("change", () => {
+          if (isRunning) { amount.value = String(suitBetAmounts[config.key]); return; }
+          updateSuitBetFromInput(panel, config.key, amount);
+        });
+        amount.addEventListener("focus", () => {
+          if (isRunning) amount.blur();
+        });
+        controls.appendChild(amount);
+
+        const plusBtn = document.createElement("button");
+        plusBtn.className = "bet-btn";
+        plusBtn.type = "button";
+        plusBtn.textContent = "+";
+        const plusHold = startHoldRepeat(() => {
+          if (isRunning) { plusHold.end(); return; }
+          applySuitBetChange(panel, config.key, 1);
+        });
+        plusBtn.addEventListener("mousedown", (e) => { e.preventDefault(); plusHold.begin(); });
+        plusBtn.addEventListener("mouseup", () => plusHold.end());
+        plusBtn.addEventListener("mouseleave", () => plusHold.end());
+        plusBtn.addEventListener("touchstart", (e) => { e.preventDefault(); plusHold.begin(); });
+        plusBtn.addEventListener("touchend", () => plusHold.end());
+        controls.appendChild(plusBtn);
+
+        const minusBtn = document.createElement("button");
+        minusBtn.className = "bet-btn";
+        minusBtn.type = "button";
+        minusBtn.textContent = "-";
+        const minusHold = startHoldRepeat(() => {
+          if (isRunning) { minusHold.end(); return; }
+          applySuitBetChange(panel, config.key, -1);
+        });
+        minusBtn.addEventListener("mousedown", (e) => { e.preventDefault(); minusHold.begin(); });
+        minusBtn.addEventListener("mouseup", () => minusHold.end());
+        minusBtn.addEventListener("mouseleave", () => minusHold.end());
+        minusBtn.addEventListener("touchstart", (e) => { e.preventDefault(); minusHold.begin(); });
+        minusBtn.addEventListener("touchend", () => minusHold.end());
+        controls.appendChild(minusBtn);
+
+        panel.appendChild(controls);
+        container.appendChild(panel);
+      });
+    }
+
+    function applySuitBetChange(panel, key, delta) {
+      const newAmount = suitBetAmounts[key] + delta;
+      if (newAmount < 0 || newAmount > 99999) return;
+      if (delta > 0 && balance < delta) return;
+      suitBetAmounts[key] = newAmount;
+      balance -= delta;
+      balanceDisplay.textContent = String(balance);
+      updateSuitBetPanel(panel, key);
+      sfx("bet", 0.2);
+    }
+
+    function updateSuitBetFromInput(panel, key, inputEl) {
+      let newVal = Number.parseInt(inputEl.value, 10);
+      if (Number.isNaN(newVal)) newVal = 0;
+      newVal = Math.max(0, Math.min(99999, newVal));
+      const oldVal = suitBetAmounts[key];
+      const delta = newVal - oldVal;
+      if (delta > 0 && balance < delta) {
+        newVal = oldVal + balance;
+      }
+      const actualDelta = newVal - oldVal;
+      suitBetAmounts[key] = newVal;
+      balance -= actualDelta;
+      balanceDisplay.textContent = String(balance);
+      inputEl.value = String(newVal);
+      updateSuitBetPanel(panel, key);
+    }
+
+    function updateSuitBetPanel(panel, key) {
+      const amount = panel.querySelector(".bet-amount");
+      amount.value = String(suitBetAmounts[key]);
+      panel.classList.toggle("has-bet", suitBetAmounts[key] > 0);
+    }
+
+    function buildBetRow() {
+      const container = document.getElementById("betRow");
+      container.textContent = "";
+
+      betConfigs.forEach((config) => {
+        const panel = document.createElement("div");
+        panel.className = "bet-panel";
+
+        const image = document.createElement("img");
+        image.className = "bet-icon";
+        image.src = `./assets/${config.src}`;
+        image.alt = config.name;
+        panel.appendChild(image);
+
+        const label = document.createElement("span");
+        label.className = "bet-label";
+        label.textContent = config.name;
+        panel.appendChild(label);
+
+        const controls = document.createElement("div");
+        controls.className = "bet-controls";
+
+        const amount = document.createElement("input");
+        amount.className = "bet-amount";
+        amount.type = "number";
+        amount.min = "0";
+        amount.max = "99999";
+        amount.value = "0";
+        amount.inputMode = "numeric";
+        amount.addEventListener("change", () => {
+          if (isRunning) { amount.value = String(betAmounts[config.key]); return; }
+          updateBetFromInput(panel, config.key, amount);
+        });
+        amount.addEventListener("focus", () => {
+          if (isRunning) amount.blur();
+        });
+        controls.appendChild(amount);
+
+        const plusBtn = document.createElement("button");
+        plusBtn.className = "bet-btn";
+        plusBtn.type = "button";
+        plusBtn.textContent = "+";
+        const plusHold = startHoldRepeat(() => {
+          if (isRunning) { plusHold.end(); return; }
+          applyBetChange(panel, config.key, 1);
+        });
+        plusBtn.addEventListener("mousedown", (e) => { e.preventDefault(); plusHold.begin(); });
+        plusBtn.addEventListener("mouseup", () => plusHold.end());
+        plusBtn.addEventListener("mouseleave", () => plusHold.end());
+        plusBtn.addEventListener("touchstart", (e) => { e.preventDefault(); plusHold.begin(); });
+        plusBtn.addEventListener("touchend", () => plusHold.end());
+        controls.appendChild(plusBtn);
+
+        const minusBtn = document.createElement("button");
+        minusBtn.className = "bet-btn";
+        minusBtn.type = "button";
+        minusBtn.textContent = "-";
+        const minusHold = startHoldRepeat(() => {
+          if (isRunning) { minusHold.end(); return; }
+          applyBetChange(panel, config.key, -1);
+        });
+        minusBtn.addEventListener("mousedown", (e) => { e.preventDefault(); minusHold.begin(); });
+        minusBtn.addEventListener("mouseup", () => minusHold.end());
+        minusBtn.addEventListener("mouseleave", () => minusHold.end());
+        minusBtn.addEventListener("touchstart", (e) => { e.preventDefault(); minusHold.begin(); });
+        minusBtn.addEventListener("touchend", () => minusHold.end());
+        controls.appendChild(minusBtn);
+
+        panel.appendChild(controls);
+        container.appendChild(panel);
+      });
+    }
+
+    function updateBetPanel(panel, key) {
+      const amount = panel.querySelector(".bet-amount");
+      amount.value = String(betAmounts[key]);
+      panel.classList.toggle("has-bet", betAmounts[key] > 0);
+    }
+
+    function buildTextCircles(containerId, items, extraClass = "") {
+      const container = document.getElementById(containerId);
+      container.textContent = "";
+
+      return items.map((label, index) => {
+        const cell = document.createElement("button");
+        cell.className = `circle ${extraClass}`.trim();
+        cell.type = "button";
+        cell.textContent = label;
+        cell.setAttribute("aria-label", `第 ${index + 1} 个圆圈：${label}`);
+        container.appendChild(cell);
+        return cell;
+      });
+    }
+
+    function buildSuitControlCircles() {
+      const container = document.getElementById("bottomControls");
+      container.textContent = "";
+
+      return controlItems.map((item, index) => {
+        const cell = document.createElement("button");
+        cell.className = "circle control-circle";
+        cell.type = "button";
+        cell.setAttribute("aria-label", `第 ${index + 1} 个圆圈：${item.name}`);
+
+        const image = document.createElement("img");
+        image.className = "suit-icon";
+        image.src = `./assets/${item.src}`;
+        image.alt = item.name;
+        cell.appendChild(image);
+
+        const label = document.createElement("span");
+        label.className = "suit-x4";
+        label.textContent = "X4";
+        cell.appendChild(label);
+
+        container.appendChild(cell);
+        return cell;
+      });
+    }
+
+    function ellipsePoint(cx, cy, rx, ry, angle) {
+      return {
+        x: cx + Math.cos(angle) * rx,
+        y: cy + Math.sin(angle) * ry
+      };
+    }
+
+    function ellipseSamples(cx, cy, rx, ry, steps = 1440) {
+      const samples = [];
+      let previous = ellipsePoint(cx, cy, rx, ry, -Math.PI / 2);
+      let length = 0;
+      samples.push({ angle: -Math.PI / 2, length, point: previous });
+
+      for (let i = 1; i <= steps; i += 1) {
+        const angle = -Math.PI / 2 + (Math.PI * 2 * i) / steps;
+        const point = ellipsePoint(cx, cy, rx, ry, angle);
+        length += Math.hypot(point.x - previous.x, point.y - previous.y);
+        samples.push({ angle, length, point });
+        previous = point;
+      }
+
+      return { samples, total: length };
+    }
+
+    function pointAtLength(data, target) {
+      const { samples, total } = data;
+      const wrapped = ((target % total) + total) % total;
+
+      for (let i = 1; i < samples.length; i += 1) {
+        if (samples[i].length >= wrapped) {
+          const before = samples[i - 1];
+          const after = samples[i];
+          const ratio = (wrapped - before.length) / (after.length - before.length || 1);
+          return {
+            x: before.point.x + (after.point.x - before.point.x) * ratio,
+            y: before.point.y + (after.point.y - before.point.y) * ratio
+          };
+        }
+      }
+
+      return samples[0].point;
+    }
+
+    function placeOuterRing(circles) {
+      const field = document.getElementById("playfield");
+      const rect = field.getBoundingClientRect();
+      const size = circles[0].getBoundingClientRect().width;
+      const cx = rect.width / 2;
+      const cy = rect.height * 0.52;
+      const rx = rect.width * 0.45;
+      const ry = rect.height * 0.36;
+      const data = ellipseSamples(cx, cy, rx, ry);
+      const gapStep = data.total / circles.length;
+
+      circles.forEach((circle, index) => {
+        const point = pointAtLength(data, index * gapStep);
+        circle.style.left = `${point.x - size / 2}px`;
+        circle.style.top = `${point.y - size / 2}px`;
+      });
+    }
+
+    function placeMiddleRing(circles) {
+      const field = document.getElementById("playfield");
+      const rect = field.getBoundingClientRect();
+      const size = circles[0].getBoundingClientRect().width;
+      const gap = Math.max(1, size * 0.04);
+      const step = size + gap;
+      const startX = rect.width / 2 - ((circles.length - 1) * step) / 2;
+      const baseY = rect.height * 0.355;
+      const center = (circles.length - 1) / 2;
+
+      circles.forEach((circle, index) => {
+        const offset = Math.abs(index - center) / center;
+        const x = startX + index * step;
+        const y = baseY + offset * offset * size * 0.22;
+        circle.style.left = `${x - size / 2}px`;
+        circle.style.top = `${y - size / 2}px`;
+      });
+    }
+
+    function placeBottomControls(circles) {
+      const field = document.getElementById("playfield");
+      const rect = field.getBoundingClientRect();
+      const size = circles[0].getBoundingClientRect().width;
+      const gap = Math.max(2, size * 0.08);
+      const step = size + gap;
+      const startX = rect.width / 2 - ((circles.length - 1) * step) / 2;
+      const y = rect.height * 0.66;
+
+      circles.forEach((circle, index) => {
+        const x = startX + index * step;
+        circle.style.left = `${x - size / 2}px`;
+        circle.style.top = `${y - size / 2}px`;
+      });
+    }
+
+    const outerCircles = buildOuterCircles();
+    const middleCircles = buildTextCircles("middleRing", middleItems, "middle-circle");
+    const bottomCircles = buildSuitControlCircles();
+    bottomCircles[currentBottomIndex].classList.add("active");
+
+    async function loadPaytable() {
+      try {
+        const response = await fetch("/api/paytable", { cache: "no-store" });
+        const data = await response.json();
+        payoutRules = data.outer_circles.map((circle) => circle.payout);
+      } catch (error) {
+        payoutRules = fallbackPayouts;
+      }
+    }
+
+    function normalizeIndex(index) {
+      return ((index % outerCircles.length) + outerCircles.length) % outerCircles.length;
+    }
+
+    function refreshHeldCircles() {
+      outerCircles.forEach((circle, index) => {
+        circle.classList.toggle("held", heldIndexes.includes(index));
+      });
+    }
+
+    function clearTransformCircles() {
+      transformIndexes = [];
+      outerCircles.forEach((circle) => {
+        circle.classList.remove("transform-white", "transform-red", "transform-green", "transform-yellow", "transform-flash");
+      });
+    }
+
+    function clearHeldCircles() {
+      heldIndexes = [];
+      refreshHeldCircles();
+    }
+
+    function refreshTrainCircles() {
+      outerCircles.forEach((circle, index) => {
+        circle.classList.toggle("train-held", trainIndexes.includes(index));
+      });
+    }
+
+    function clearTrainCircles() {
+      trainIndexes = [];
+      refreshTrainCircles();
+    }
+
+    function holdTrainCircle(index) {
+      const normalized = normalizeIndex(index);
+      if (!trainIndexes.includes(normalized)) {
+        trainIndexes.push(normalized);
+      }
+      refreshTrainCircles();
+    }
+
+    function holdCircle(index) {
+      const normalized = normalizeIndex(index);
+      if (!heldIndexes.includes(normalized)) {
+        heldIndexes.push(normalized);
+      }
+      refreshHeldCircles();
+    }
+
+    function setTransformCircle(index, className) {
+      const normalized = normalizeIndex(index);
+
+      if (!transformIndexes.includes(normalized)) {
+        transformIndexes.push(normalized);
+      }
+
+      outerCircles[normalized].classList.remove("transform-white", "transform-red", "transform-green", "transform-yellow", "transform-flash");
+      outerCircles[normalized].classList.add(className);
+    }
+
+    function setTransformParity(startWithOdd, className) {
+      transformIndexes.forEach((index) => {
+        const circleNumber = index + 1;
+        const isOdd = circleNumber % 2 === 1;
+
+        if (isOdd === startWithOdd) {
+          setTransformCircle(index, className);
+        } else {
+          setTransformCircle(index, "transform-white");
+        }
+      });
+    }
+
+    function setAllTransformCircles(className) {
+      outerCircles.forEach((_, index) => {
+        setTransformCircle(index, className);
+      });
+    }
+
+    function setActiveCircle(index) {
+      outerCircles[currentIndex].classList.remove("active");
+      currentIndex = normalizeIndex(index);
+      outerCircles[currentIndex].classList.add("active");
+    }
+
+    function setActiveBottomCircle(index) {
+      bottomCircles[currentBottomIndex].classList.remove("active");
+      currentBottomIndex = ((index % bottomCircles.length) + bottomCircles.length) % bottomCircles.length;
+      bottomCircles[currentBottomIndex].classList.add("active");
+    }
+
+    function stepBottomLight() {
+      setActiveBottomCircle(currentBottomIndex + bottomDirection);
+
+      if (currentBottomIndex === bottomCircles.length - 1 || currentBottomIndex === 0) {
+        bottomDirection *= -1;
+      }
+    }
+
+    function wait(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms / speedMultiplier));
+    }
+
+    function easeOutCubic(value) {
+      return 1 - Math.pow(1 - value, 3);
+    }
+
+    function spinDelays(totalSteps, totalDuration = 3230) {
+      const weights = Array.from({ length: totalSteps }, (_, index) => {
+        const progress = (index + 1) / totalSteps;
+
+        if (progress <= 0.125) {
+          const phase = progress / 0.125;
+          return 1.75 - easeOutCubic(phase) * 0.75;
+        }
+
+        if (progress <= 0.75) {
+          const phase = (progress - 0.125) / 0.625;
+          return 0.92 + Math.sin(phase * Math.PI) * 0.1;
+        }
+
+        const phase = (progress - 0.75) / 0.25;
+        return 1 + easeOutCubic(phase) * 2.25;
+      });
+      const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
+      return weights.map((weight) => (weight / weightTotal) * totalDuration);
+    }
+
+    function randomInt(min, max) {
+      return Math.floor(Math.random() * (max - min + 1)) + min;
+    }
+
+    function randomItem(items) {
+      return items[randomInt(0, items.length - 1)];
+    }
+
+    function weightedRandomIndex(weights) {
+      const totalWeight = weights.reduce((s, w) => s + w, 0);
+      let roll = Math.random() * totalWeight;
+      for (let i = 0; i < weights.length; i++) {
+        roll -= weights[i];
+        if (roll <= 0) return i;
+      }
+      return weights.length - 1;
+    }
+
+    function weightedRandomNumber(items) {
+      const totalWeight = items.reduce((sum, item) => sum + item.weight, 0);
+      let roll = Math.random() * totalWeight;
+
+      for (const item of items) {
+        roll -= item.weight;
+
+        if (roll <= 0) {
+          return item.number;
+        }
+      }
+
+      return items[items.length - 1].number;
+    }
+
+    function consumeBossTargetNumber() {
+      if (!bossTargetInput) return null;
+      const targetNumber = Number.parseInt(bossTargetInput.value, 10);
+      if (Number.isInteger(targetNumber) && targetNumber >= 1 && targetNumber <= outerCircles.length) {
+        bossTargetInput.value = "";
+        return targetNumber;
+      }
+      bossTargetInput.value = "";
+      return null;
+    }
+
+    function consumeBossMiddleNumber() {
+      if (!bossMiddleInput) return null;
+      const targetNumber = Number.parseInt(bossMiddleInput.value, 10);
+
+      if (Number.isInteger(targetNumber) && targetNumber >= 1 && targetNumber <= middleCircles.length) {
+        bossMiddleInput.value = "";
+        return targetNumber;
+      }
+
+      bossMiddleInput.value = "";
+      return null;
+    }
+
+    function totalBetsSum() {
+      return Object.values(betAmounts).reduce((s, v) => s + v, 0) +
+        Object.values(suitBetAmounts).reduce((s, v) => s + v, 0);
+    }
+
+    function betMultiplierFor(index) {
+      const betType = fruitBetTypes[index];
+      if (!betType) return 0;
+      return betAmounts[betType] || 0;
+    }
+
+    function baseMultiplierFor(index) {
+      const payout = payoutRules[index] || fallbackPayouts[index];
+      if (!payout || payout.payout_type === "none") return 0;
+      if (payout.payout_type === "range") {
+        return randomInt(payout.min_multiplier, payout.max_multiplier);
+      }
+      return payout.multiplier || 0;
+    }
+
+    function payoutFor(index) {
+      const base = baseMultiplierFor(index);
+      const bet = betMultiplierFor(index);
+      return base * bet;
+    }
+
+    function settleCurrentCircleScore() {
+      const base = baseMultiplierFor(currentIndex);
+      const score = base * betMultiplierFor(currentIndex);
+      pendingScore = score;
+      multiplierDisplay.textContent = base ? `X${base}` : "0";
+      scoreDisplay.textContent = String(pendingScore);
+    }
+
+    function clearMiddleActiveCircles() {
+      middleCircles.forEach((circle) => {
+        circle.classList.remove("active", "held");
+      });
+    }
+
+    function setActiveMiddleCircle(index) {
+      middleCircles.forEach((circle) => {
+        circle.classList.remove("active");
+      });
+      middleCircles[index].classList.add("active");
+    }
+
+    function speakMiddleFeature(index) {
+      return new Promise((resolve) => {
+        const text = middleItems[index];
+        if (!text) { resolve(); return; }
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = "zh-CN";
+        utterance.rate = 0.85;
+        utterance.pitch = 1.0;
+        utterance.volume = 0.9;
+        let settled = false;
+        const done = () => { if (!settled) { settled = true; resolve(); } };
+        utterance.onend = done;
+        utterance.onerror = done;
+        speechSynthesis.speak(utterance);
+        setTimeout(done, 1100);
+      });
+    }
+
+    async function runMiddleFeature() {
+      clearMiddleActiveCircles();
+      sfx("middle_move", 1.8);
+      const bossMiddleNumber = consumeBossMiddleNumber();
+      const targetIndex = bossMiddleNumber ? bossMiddleNumber - 1 : weightedRandomIndex(middleFeatureWeights);
+      const minSteps = 26;
+      const extraBounces = randomInt(0, 2) * (middleCircles.length - 1) * 2;
+      const targetSteps = targetIndex + 1;
+      let totalSteps = targetSteps + extraBounces;
+
+      while (totalSteps < minSteps) {
+        totalSteps += (middleCircles.length - 1) * 2;
+      }
+
+      const delays = spinDelays(totalSteps, 3050);
+      let middleIndex = 0;
+      let direction = 1;
+
+      for (let step = 1; step <= totalSteps; step += 1) {
+        setActiveMiddleCircle(middleIndex);
+
+        if (step === totalSteps) {
+          break;
+        }
+
+        middleIndex += direction;
+
+        if (middleIndex === middleCircles.length - 1 || middleIndex === 0) {
+          direction *= -1;
+        }
+
+        await wait(delays[step - 1]);
+      }
+
+      setActiveMiddleCircle(targetIndex);
+      await speakMiddleFeature(targetIndex);
+      clearMiddleActiveCircles();
+      middleCircles[targetIndex].classList.add("held");
+      multiplierDisplay.textContent = "0";
+      scoreDisplay.textContent = String(pendingScore);
+      return targetIndex;
+    }
+
+    function setTrainBlock(startIndex, length) {
+      trainIndexes = Array.from({ length }, (_, index) => normalizeIndex(startIndex + index));
+      refreshTrainCircles();
+    }
+
+    function trainBlockIndexes(startIndex, length) {
+      return Array.from({ length }, (_, index) => normalizeIndex(startIndex + index));
+    }
+
+    function setTrainBlocks(blocks) {
+      trainIndexes = blocks.flatMap((block) => trainBlockIndexes(block.startIndex, block.length));
+      refreshTrainCircles();
+    }
+
+    async function scoreTrainBlock(startIndex, length) {
+      const finalTrainIndexes = Array.from({ length }, (_, index) => normalizeIndex(startIndex + length - 1 - index));
+
+      clearTrainCircles();
+
+      for (const index of finalTrainIndexes) {
+        const base = spotlightBaseMultiplierFor(index);
+        const score = base * betMultiplierFor(index);
+        pendingScore += score;
+        multiplierDisplay.textContent = base ? `X${base}` : "0";
+        scoreDisplay.textContent = String(pendingScore);
+        await flashOuterCircle(index);
+        holdTrainCircle(index);
+        await wait(200);
+      }
+
+      trainIndexes = finalTrainIndexes;
+      refreshTrainCircles();
+    }
+
+    function playTrainRunSound(durationMs) {
+      const now = audioCtx.currentTime;
+      const duration = durationMs / 1000;
+      const masterGain = audioCtx.createGain();
+      masterGain.gain.value = 0.75;
+      masterGain.connect(audioCtx.destination);
+
+      const beatsPerCycle = 6;
+      const cycleCount = 3;
+      const cycleDuration = duration / cycleCount;
+      const beatDuration = cycleDuration / beatsPerCycle;
+
+      for (let cycle = 0; cycle < cycleCount; cycle++) {
+        const cycleStart = now + cycle * cycleDuration;
+
+        for (let b = 0; b < beatsPerCycle; b++) {
+          const t = cycleStart + b * beatDuration;
+
+          if (b < 3) {
+            // 呜呜呜 — whistle
+            [330, 440].forEach((baseFreq) => {
+              const osc = audioCtx.createOscillator();
+              const g = audioCtx.createGain();
+              osc.type = "sine";
+              osc.frequency.setValueAtTime(baseFreq, t);
+              osc.frequency.linearRampToValueAtTime(baseFreq * 1.2, t + beatDuration * 0.3);
+              osc.frequency.linearRampToValueAtTime(baseFreq * 0.8, t + beatDuration * 0.9);
+              g.gain.setValueAtTime(0, t);
+              g.gain.linearRampToValueAtTime(0.35, t + 0.05);
+              g.gain.setValueAtTime(0.35, t + beatDuration * 0.5);
+              g.gain.linearRampToValueAtTime(0, t + beatDuration * 0.9);
+              osc.connect(g);
+              g.connect(masterGain);
+              osc.start(t);
+              osc.stop(t + beatDuration);
+            });
+          } else {
+            // 噔噔噔 — chug
+            for (let hit = 0; hit < 3; hit++) {
+              const ht = t + hit * (beatDuration / 3);
+              const osc = audioCtx.createOscillator();
+              const g = audioCtx.createGain();
+              osc.type = "triangle";
+              osc.frequency.value = 70;
+              const noise = audioCtx.createOscillator();
+              const ng = audioCtx.createGain();
+              noise.type = "sawtooth";
+              noise.frequency.value = 45;
+              g.gain.setValueAtTime(0, ht);
+              g.gain.linearRampToValueAtTime(0.5, ht + 0.015);
+              g.gain.linearRampToValueAtTime(0, ht + 0.1);
+              ng.gain.setValueAtTime(0, ht);
+              ng.gain.linearRampToValueAtTime(0.25, ht + 0.01);
+              ng.gain.linearRampToValueAtTime(0, ht + 0.08);
+              osc.connect(g);
+              g.connect(masterGain);
+              noise.connect(ng);
+              ng.connect(masterGain);
+              osc.start(ht);
+              osc.stop(ht + 0.11);
+              noise.start(ht);
+              noise.stop(ht + 0.09);
+            }
+          }
+        }
+      }
+
+      return {
+        stop: () => {
+          masterGain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.1);
+          setTimeout(() => { try { masterGain.disconnect(); } catch (_) {} }, 150);
+        }
+      };
+    }
+
+    async function runTrainFeature() {
+      spinButton.textContent = "开火车";
+      clearTrainCircles();
+
+      const trainWeights = [15, 35, 20, 15, 10, 5];
+      let trainRoll = Math.random() * 100;
+      let trainLength = 2;
+      for (let tw = 0; tw < trainWeights.length; tw++) {
+        trainRoll -= trainWeights[tw];
+        if (trainRoll <= 0) { trainLength = 2 + tw; break; }
+      }
+
+      for (let index = 0; index < trainLength; index += 1) {
+        holdTrainCircle(index);
+        await wait(360);
+      }
+
+      await wait(260);
+
+      const targetStartIndex = randomInt(0, outerCircles.length - 1);
+      const rounds = randomInt(3, 5);
+      const distance = rounds * outerCircles.length + targetStartIndex;
+      const trainDuration = 5230;
+      const delays = spinDelays(distance, trainDuration);
+      sfx("train_run", 1.7);
+      let trainStartIndex = 0;
+
+      for (let step = 1; step <= distance; step += 1) {
+        trainStartIndex = normalizeIndex(trainStartIndex + 1);
+        setTrainBlock(trainStartIndex, trainLength);
+        await wait(delays[step - 1]);
+      }
+
+      setTrainBlock(targetStartIndex, trainLength);
+      await wait(320);
+      await scoreTrainBlock(targetStartIndex, trainLength);
+    }
+
+    async function flashOuterCircle(index, times = 10) {
+      const normalized = normalizeIndex(index);
+      sfx("kitten_stay", 2.5);
+
+      const stepDelay = 112;
+      for (let count = 0; count < times; count += 1) {
+        outerCircles[normalized].classList.toggle("transform-flash", count % 2 === 0);
+        await wait(stepDelay);
+      }
+
+      outerCircles[normalized].classList.remove("transform-flash");
+    }
+
+    async function runBigThreeFeature() {
+      spinButton.textContent = "大三元";
+      clearTrainCircles();
+
+      const bigThreeIndexes = [5, 17, 14].map((number) => number - 1);
+
+      for (const index of bigThreeIndexes) {
+        const base = spotlightBaseMultiplierFor(index);
+        const score = base * betMultiplierFor(index);
+        pendingScore += score;
+        multiplierDisplay.textContent = base ? `X${base}` : "0";
+        scoreDisplay.textContent = String(pendingScore);
+        await flashOuterCircle(index);
+        holdTrainCircle(index);
+        await wait(200);
+      }
+    }
+
+    async function runBigFourFeature() {
+      spinButton.textContent = "大四喜";
+      clearTrainCircles();
+
+      const bigFourIndexes = [3, 8, 20].map((number) => number - 1);
+
+      for (const index of bigFourIndexes) {
+        const base = spotlightBaseMultiplierFor(index);
+        const score = base * betMultiplierFor(index);
+        pendingScore += score;
+        multiplierDisplay.textContent = base ? `X${base}` : "0";
+        scoreDisplay.textContent = String(pendingScore);
+        await flashOuterCircle(index);
+        holdTrainCircle(index);
+        await wait(200);
+      }
+    }
+
+    async function runSmallThreeFeature() {
+      spinButton.textContent = "小三元";
+      clearTrainCircles();
+
+      const smallThreeIndexes = [10, 16, 23].map((number) => number - 1);
+
+      for (const index of smallThreeIndexes) {
+        const base = spotlightBaseMultiplierFor(index);
+        const score = base * betMultiplierFor(index);
+        pendingScore += score;
+        multiplierDisplay.textContent = base ? `X${base}` : "0";
+        scoreDisplay.textContent = String(pendingScore);
+        await flashOuterCircle(index);
+        holdTrainCircle(index);
+        await wait(200);
+      }
+    }
+
+    async function runGiftBonusFeature() {
+      spinButton.textContent = "送彩金";
+      clearTrainCircles();
+
+      const giftWeights = [15, 35, 20, 15, 10, 5];
+      let giftRoll = Math.random() * 100;
+      let giftCount = 3;
+      for (let gw = 0; gw < giftWeights.length; gw++) {
+        giftRoll -= giftWeights[gw];
+        if (giftRoll <= 0) { giftCount = 3 + gw; break; }
+      }
+      const availableNumbers = [...giftBonusTargetNumbers];
+      const giftIndexes = [];
+
+      for (let count = 0; count < giftCount; count += 1) {
+        const targetIndex = randomInt(0, availableNumbers.length - 1);
+        const [targetNumber] = availableNumbers.splice(targetIndex, 1);
+        giftIndexes.push(targetNumber - 1);
+      }
+
+      for (const index of giftIndexes) {
+        const base = spotlightBaseMultiplierFor(index);
+        const score = base * betMultiplierFor(index);
+        pendingScore += score;
+        multiplierDisplay.textContent = base ? `X${base}` : "0";
+        scoreDisplay.textContent = String(pendingScore);
+        await flashOuterCircle(index);
+        holdTrainCircle(index);
+        await wait(200);
+      }
+
+      for (let count = 0; count < 5; count += 1) {
+        giftIndexes.forEach((index) => {
+          outerCircles[index].classList.toggle("transform-yellow", count % 2 === 0);
+        });
+        await wait(200);
+      }
+
+      giftIndexes.forEach((index) => {
+        outerCircles[index].classList.remove("transform-yellow");
+        holdTrainCircle(index);
+      });
+    }
+
+    async function runNineLotusFeature() {
+      spinButton.textContent = "九莲宝灯";
+      clearTrainCircles();
+
+      const bigFruitNumbers = [4, 5, 10, 11, 14, 16, 17, 22, 23];
+
+      for (let i = 0; i < outerCircles.length; i += 1) {
+        await flashOuterCircle(i);
+
+        if (bigFruitNumbers.includes(i + 1)) {
+          const base = spotlightBaseMultiplierFor(i);
+          const score = base * betMultiplierFor(i);
+          pendingScore += score;
+          multiplierDisplay.textContent = base ? `X${base}` : "0";
+          scoreDisplay.textContent = String(pendingScore);
+          holdTrainCircle(i);
+        }
+
+        await wait(200);
+      }
+    }
+
+    async function runGrandSlamFeature() {
+      spinButton.textContent = "大满贯";
+      clearTrainCircles();
+
+      for (let i = 0; i < outerCircles.length; i += 1) {
+        await flashOuterCircle(i);
+
+        const base = spotlightBaseMultiplierFor(i);
+        const score = base * betMultiplierFor(i);
+        pendingScore += score;
+        multiplierDisplay.textContent = base ? `X${base}` : "0";
+        scoreDisplay.textContent = String(pendingScore);
+        holdTrainCircle(i);
+
+        await wait(200);
+      }
+    }
+
+    function chooseConnectStart(stoppedStartIndex, movingSide) {
+      const beforeStart = normalizeIndex(stoppedStartIndex - 4);
+      const afterStart = normalizeIndex(stoppedStartIndex + 4);
+
+      if (movingSide === "left") {
+        return beforeStart >= 12 && beforeStart <= 23 ? beforeStart : afterStart;
+      }
+
+      return afterStart >= 0 && afterStart <= 11 ? afterStart : beforeStart;
+    }
+
+    function stepStartInRange(startIndex, direction, minIndex, maxIndex) {
+      const nextIndex = startIndex + direction;
+
+      if (nextIndex < minIndex || nextIndex > maxIndex) {
+        return {
+          startIndex,
+          direction: direction * -1,
+        };
+      }
+
+      return {
+        startIndex: nextIndex,
+        direction,
+      };
+    }
+
+    async function runStraightFlushFeature() {
+      spinButton.textContent = "同花大顺";
+      clearTrainCircles();
+
+      let leftStart = 18;
+      let rightStart = 6;
+      let leftDirection = 1;
+      let rightDirection = 1;
+
+      for (let index = 0; index < 4; index += 1) {
+        holdTrainCircle(leftStart + index);
+        await wait(260);
+      }
+
+      for (let index = 0; index < 4; index += 1) {
+        holdTrainCircle(rightStart + index);
+        await wait(260);
+      }
+
+      await wait(260);
+
+      const stopSide = Math.random() < 0.5 ? "left" : "right";
+      const moveSteps = randomInt(20, 28);
+      const flushDuration1 = 3200;
+      const delays = spinDelays(moveSteps, flushDuration1);
+      const flushSound1 = playTrainRunSound(flushDuration1);
+
+      for (let step = 0; step < moveSteps; step += 1) {
+        const nextLeft = stepStartInRange(leftStart, leftDirection, 12, 20);
+        leftStart = nextLeft.startIndex;
+        leftDirection = nextLeft.direction;
+
+        const nextRight = stepStartInRange(rightStart, rightDirection, 0, 8);
+        rightStart = nextRight.startIndex;
+        rightDirection = nextRight.direction;
+
+        setTrainBlocks([
+          { startIndex: leftStart, length: 4 },
+          { startIndex: rightStart, length: 4 },
+        ]);
+        await wait(delays[step]);
+      }
+
+      flushSound1.stop();
+
+      const stoppedStart = stopSide === "left" ? leftStart : rightStart;
+      const movingSide = stopSide === "left" ? "right" : "left";
+      const connectStart = chooseConnectStart(stoppedStart, movingSide);
+      const movingStart = stopSide === "left" ? rightStart : leftStart;
+      const connectDistance = Math.abs(connectStart - movingStart);
+      const connectSteps = Math.max(connectDistance, 1);
+      const flushDuration2 = 1800;
+      const connectDelays = spinDelays(connectSteps, flushDuration2);
+      const flushSound2 = playTrainRunSound(flushDuration2);
+
+      for (let step = 1; step <= connectSteps; step += 1) {
+        const ratio = step / connectSteps;
+        const currentMovingStart = Math.round(movingStart + (connectStart - movingStart) * ratio);
+
+        if (stopSide === "left") {
+          rightStart = currentMovingStart;
+        } else {
+          leftStart = currentMovingStart;
+        }
+
+        setTrainBlocks([
+          { startIndex: leftStart, length: 4 },
+          { startIndex: rightStart, length: 4 },
+        ]);
+        await wait(connectDelays[step - 1]);
+      }
+
+      flushSound2.stop();
+
+      if (stopSide === "left") {
+        rightStart = connectStart;
+      } else {
+        leftStart = connectStart;
+      }
+
+      setTrainBlocks([
+        { startIndex: leftStart, length: 4 },
+        { startIndex: rightStart, length: 4 },
+      ]);
+      await wait(320);
+
+      const gap = Math.abs(leftStart - rightStart);
+      const finalStart = gap > 4 ? Math.max(leftStart, rightStart) : Math.min(leftStart, rightStart);
+      await scoreTrainBlock(finalStart, 8);
+    }
+
+    function shouldRunKittenTransform(index, isSpotlight) {
+      return kittenTransformTriggerNumbers.includes(index + 1) && Math.random() < getKittenChance(isSpotlight);
+    }
+
+    function kittenTransformBaseMultiplierFor(index) {
+      const circleNumber = index + 1;
+      if (kittenSmallThreeNumbers.includes(circleNumber)) return randomInt(5, 15);
+      if (kittenBigThreeNumbers.includes(circleNumber)) return randomInt(15, 25);
+      return baseMultiplierFor(index);
+    }
+
+    function kittenTransformPayoutFor(index) {
+      return kittenTransformBaseMultiplierFor(index) * betMultiplierFor(index);
+    }
+
+    function spotlightBaseMultiplierFor(index) {
+      const circleNumber = index + 1;
+      if (smallThreeBigFruitNumbers.includes(circleNumber)) return 10;
+      if (bigThreeBigFruitNumbers.includes(circleNumber)) return 20;
+      return baseMultiplierFor(index);
+    }
+
+    function spotlightPayoutFor(index) {
+      return spotlightBaseMultiplierFor(index) * betMultiplierFor(index);
+    }
+
+    function featurePayoutFor(index) {
+      return spotlightPayoutFor(index);
+    }
+
+    function availableSpotlightTargets(targets) {
+      const hitNumbers = heldIndexes.map((index) => index + 1);
+      return targets.filter((number) => !hitNumbers.includes(number));
+    }
+
+    async function runKittenTransform({ addToPending = false } = {}) {
+      const chainProbabilities = KITTEN_CHAIN_PROBS;
+      const startIndex = currentIndex;
+      let chain = 0;
+
+      while (chain < chainProbabilities.length && Math.random() < chainProbabilities[chain]) {
+        setActiveCircle(startIndex);
+        holdCircle(startIndex);
+
+        spinButton.textContent = chain === 0 ? "变身中" : `变身中 ${chain + 1}`;
+        clearTransformCircles();
+        sfx("kitten_fill", 2.8);
+
+        const fillDuration = 1060;
+        const fillDelay = fillDuration / outerCircles.length;
+        for (let offset = 0; offset < outerCircles.length; offset += 1) {
+          setTransformCircle(startIndex + offset, "transform-white");
+          await wait(fillDelay);
+        }
+
+        const flashColors = ["transform-red", "transform-green", "transform-yellow"];
+        sfx("kitten_flash", 2.8);
+        const startedAt = performance.now();
+        let flashStep = 0;
+
+        while (performance.now() - startedAt < 3230) {
+          setTransformParity(flashStep % 2 === 0, flashColors[flashStep % flashColors.length]);
+          flashStep += 1;
+          await wait(120);
+        }
+
+        clearTransformCircles();
+        setTransformCircle(startIndex, "transform-flash");
+        setActiveCircle(startIndex);
+        sfx("kitten_stay", 2.8);
+        await wait(1000);
+        outerCircles[startIndex].classList.remove("transform-flash");
+        const base = kittenTransformBaseMultiplierFor(startIndex);
+        const score = base * betMultiplierFor(startIndex);
+
+        if (chain === 0 && !addToPending) {
+          pendingScore = score;
+        } else {
+          pendingScore += score;
+        }
+
+        multiplierDisplay.textContent = base ? `X${base}` : "0";
+        scoreDisplay.textContent = String(pendingScore);
+        chain++;
+      }
+    }
+
+    function playChantSound(durationMs = 3000) {
+      const now = audioCtx.currentTime;
+      const beatInterval = 0.12;
+      const beatCount = Math.floor(durationMs / 1000 / beatInterval);
+      const masterGain = audioCtx.createGain();
+      masterGain.gain.value = 0.65;
+      masterGain.connect(audioCtx.destination);
+
+      for (let i = 0; i < beatCount; i++) {
+        const t = now + i * beatInterval;
+        const freq = i % 3 === 0 ? 660 : (i % 3 === 1 ? 440 : 550);
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = "triangle";
+        osc.frequency.value = freq;
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(0.6, t + 0.02);
+        g.gain.linearRampToValueAtTime(0, t + 0.10);
+        osc.connect(g);
+        g.connect(masterGain);
+        osc.start(t);
+        osc.stop(t + 0.11);
+      }
+
+      return {
+        stop: () => {
+          masterGain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.05);
+          setTimeout(() => { try { masterGain.disconnect(); } catch (_) {} }, 100);
+        }
+      };
+    }
+
+    async function runChantLights() {
+      spinButton.textContent = "唱灯中";
+      if (chantButton) chantButton.disabled = true;
+      const chantAudio = playChantSound(3000);
+      clearTransformCircles();
+      setAllTransformCircles("transform-white");
+
+      const flashColors = ["transform-red", "transform-green", "transform-yellow"];
+      const startedAt = performance.now();
+      let flashStep = 0;
+
+      while (performance.now() - startedAt < 3000) {
+        setTransformParity(flashStep % 2 === 0, flashColors[flashStep % flashColors.length]);
+        flashStep += 1;
+        await wait(120);
+      }
+
+      clearTransformCircles();
+    }
+
+    async function runLightToTarget(targetIndex, direction = 1, minRounds = 3, maxRounds = 5, syncBottom = true, { totalDuration = 3230, playTick = true } = {}) {
+      const normalizedTarget = normalizeIndex(targetIndex);
+      const stepDirection = direction >= 0 ? 1 : -1;
+      const rounds = randomInt(minRounds, maxRounds);
+      const offset = stepDirection === 1
+        ? (normalizedTarget - currentIndex + outerCircles.length) % outerCircles.length
+        : (currentIndex - normalizedTarget + outerCircles.length) % outerCircles.length;
+      const distance = rounds * outerCircles.length + offset;
+      const totalSteps = Math.max(distance, outerCircles.length * minRounds);
+      const delays = spinDelays(totalSteps, totalDuration);
+
+      for (let step = 1; step <= totalSteps; step += 1) {
+        setActiveCircle(currentIndex + stepDirection);
+        if (playTick) sfx("tick", 0.18);
+        if (syncBottom) {
+          stepBottomLight();
+        }
+        await wait(delays[step - 1]);
+      }
+    }
+
+    function chooseSpotlightPlan(triggerNumber) {
+      if (triggerNumber === 1) {
+        return {
+          shots: 1,
+          targets: diamondSpotlightTargetNumbers,
+          payoutType: "bet100",
+        };
+      }
+
+      if (triggerNumber === 2 || triggerNumber === 24) {
+        return {
+          shots: randomInt(2, 3),
+          targets: smallFruitTargetNumbers,
+        };
+      }
+
+      if (triggerNumber === 7 || triggerNumber === 19) {
+        const useSmallFruitMode = Math.random() < 0.5;
+
+        if (useSmallFruitMode) {
+          return {
+            shots: randomInt(2, 3),
+            targets: smallFruitTargetNumbers,
+          };
+        }
+
+        return {
+          shots: 1,
+          targets: bigFruitTargetNumbers,
+        };
+      }
+
+      return {
+        shots: randomInt(2, 3),
+        targets: smallFruitTargetNumbers,
+      };
+    }
+
+    function startYellowFlash() {
+      const flashIndexes = [...new Set([...heldIndexes, ...trainIndexes, currentIndex])];
+      heldIndexes = [];
+      trainIndexes = [];
+      refreshHeldCircles();
+      refreshTrainCircles();
+      clearTransformCircles();
+      clearMiddleActiveCircles();
+
+      if (flashIndexes.length === 0) {
+        return;
+      }
+
+      let on = true;
+      yellowFlashInterval = setInterval(() => {
+        flashIndexes.forEach((index) => {
+          outerCircles[index].classList.toggle("transform-yellow", on);
+        });
+        on = !on;
+      }, 120);
+    }
+
+    function stopYellowFlash() {
+      if (yellowFlashInterval) {
+        clearInterval(yellowFlashInterval);
+        yellowFlashInterval = null;
+      }
+      outerCircles.forEach((circle) => {
+        circle.classList.remove("transform-yellow");
+      });
+    }
+
+    async function flashJP() {
+      jpElement.classList.add("jp-flash");
+      sfx("jp", 0.4);
+      await wait(230);
+      jpElement.classList.remove("jp-flash");
+    }
+
+    async function runSpotlight(triggerNumber) {
+      const plan = chooseSpotlightPlan(triggerNumber);
+      const direction = Math.random() < 0.5 ? 1 : -1;
+
+      spinButton.textContent = "射灯中";
+
+      for (let shot = 0; shot < plan.shots; shot += 1) {
+        const availableTargets = availableSpotlightTargets(plan.targets);
+
+        if (availableTargets.length === 0) {
+          break;
+        }
+
+        const shotAudioName = shot === 0 ? "shedeng1" : "shedeng2";
+        const shotBuf = soundBuffers[shotAudioName];
+        const shotDuration = shot === 0 ? 2010 : 1210;
+        const shotMinRounds = shot === 0 ? 1 : 1;
+        const shotMaxRounds = shot === 0 ? 2 : 1;
+        sfx(shotAudioName, 0.4);
+        const targetNumber = randomItem(availableTargets);
+        await runLightToTarget(targetNumber - 1, direction, shotMinRounds, shotMaxRounds, false, { totalDuration: shotDuration, playTick: false });
+        sfx("stop", 0.3);
+        await wait(160);
+        holdCircle(currentIndex);
+
+        if (plan.payoutType === "bet100") {
+          const bet = betMultiplierFor(currentIndex);
+          const score = bet * 100;
+          pendingScore += score;
+          multiplierDisplay.textContent = bet > 0 ? "X100" : "0";
+          scoreDisplay.textContent = String(pendingScore);
+        } else if (shouldRunKittenTransform(currentIndex, true)) {
+          await runKittenTransform({ addToPending: true });
+          holdCircle(currentIndex);
+        } else {
+          const base = spotlightBaseMultiplierFor(currentIndex);
+          const score = base * betMultiplierFor(currentIndex);
+          pendingScore += score;
+          multiplierDisplay.textContent = base ? `X${base}` : "0";
+          scoreDisplay.textContent = String(pendingScore);
+        }
+
+        if (shot < plan.shots - 1) {
+          setTransformCircle(currentIndex, "transform-flash");
+          sfx("tingliu2", 0.4);
+          await wait(1100);
+          outerCircles[currentIndex].classList.remove("transform-flash");
+        }
+      }
+    }
+
+    async function runSpin() {
+      previousBets = { fruits: { ...betAmounts }, suits: { ...suitBetAmounts } };
+
+      if (autoSpinActive) {
+        const totalBets = totalBetsSum();
+        balance -= totalBets;
+        balanceDisplay.textContent = String(balance);
+        autoSpinActive = false;
+      }
+
+      isRunning = true;
+      pendingScore = 0;
+      scoreDisplay.textContent = "0";
+      multiplierDisplay.textContent = "0";
+      spinButton.disabled = true;
+      if (chantButton) chantButton.disabled = true;
+      spinButton.textContent = "跑灯中";
+
+      stopYellowFlash();
+      clearHeldCircles();
+      clearMiddleActiveCircles();
+      const useChantLights = forceChantSpin || Math.random() < getChantProbability();
+      forceChantSpin = false;
+      if (chantButton) chantButton.textContent = "唱灯测试";
+
+      if (useChantLights) {
+        await runChantLights();
+      }
+
+      const bossTarget = consumeBossTargetNumber();
+      const targetNumber = useChantLights
+        ? weightedRandomNumber(chantTargetWeights)
+        : bossTarget || NORMAL_SPIN_SLOTS[weightedTargetIndex(NORMAL_SPIN_WEIGHTS)];
+      const targetIndex = targetNumber - 1;
+      const paodengBuf = soundBuffers["paodeng"];
+      const paodengDuration = 3480;
+      sfx("paodeng", 0.4);
+      await runLightToTarget(targetIndex, 1, 3, 5, true, { totalDuration: paodengDuration, playTick: false });
+      sfx("stop", 0.35);
+
+      await wait(260);
+
+      if (currentIndex + 1 === 13) {
+        holdCircle(currentIndex);
+        const middleFeatureIndex = await runMiddleFeature();
+        if (middleFeatureIndex === 0) {
+          await runTrainFeature();
+        } else if (middleFeatureIndex === 1) {
+          await runBigThreeFeature();
+        } else if (middleFeatureIndex === 2) {
+          await runBigFourFeature();
+        } else if (middleFeatureIndex === 3) {
+          await runSmallThreeFeature();
+        } else if (middleFeatureIndex === 4) {
+          await runStraightFlushFeature();
+        } else if (middleFeatureIndex === 5) {
+          await runGiftBonusFeature();
+        } else if (middleFeatureIndex === 6) {
+          await runNineLotusFeature();
+        } else if (middleFeatureIndex === 7) {
+          await runGrandSlamFeature();
+        }
+      } else if (spotlightTriggerNumbers.includes(currentIndex + 1)) {
+        const triggerNumber = currentIndex + 1;
+        holdCircle(currentIndex);
+        const base = baseMultiplierFor(currentIndex);
+        pendingScore = base * betMultiplierFor(currentIndex);
+        multiplierDisplay.textContent = base ? `X${base}` : "0";
+        scoreDisplay.textContent = String(pendingScore);
+        await flashJP();
+        setTransformCircle(currentIndex, "transform-flash");
+        sfx("tingliu", 0.4);
+        await wait(1100);
+        outerCircles[currentIndex].classList.remove("transform-flash");
+        await runSpotlight(triggerNumber);
+      } else if (shouldRunKittenTransform(currentIndex, false)) {
+        await runKittenTransform();
+      } else {
+        settleCurrentCircleScore();
+      }
+
+      const suitKeys = ["spade", "heart", "club", "diamond"];
+      const winningSuit = suitKeys[currentBottomIndex];
+      const suitBet = suitBetAmounts[winningSuit];
+      if (suitBet > 0) {
+        pendingScore += suitBet * SUIT_MULTIPLIER;
+        scoreDisplay.textContent = String(pendingScore);
+      }
+
+      spinButton.disabled = false;
+      if (chantButton) chantButton.disabled = false;
+      spinButton.textContent = autoMode ? "自动中" : "确定";
+      isRunning = false;
+
+      if (autoMode) {
+        setTimeout(() => confirmScore(), 600);
+      }
+    }
+
+    function clearAllBets() {
+      betConfigs.forEach((config) => {
+        betAmounts[config.key] = 0;
+      });
+      suitBetConfigs.forEach((config) => {
+        suitBetAmounts[config.key] = 0;
+      });
+      document.querySelectorAll(".bet-panel").forEach((panel) => {
+        const amount = panel.querySelector(".bet-amount");
+        if (amount) amount.value = "0";
+        panel.classList.remove("has-bet");
+      });
+    }
+
+    function confirmScore() {
+      if (pendingScore > 0) sfx("win", Math.min(0.6, 0.3 + pendingScore / 500));
+      balance += pendingScore;
+      pendingScore = 0;
+      scoreDisplay.textContent = "0";
+      balanceDisplay.textContent = String(balance);
+      multiplierDisplay.textContent = "0";
+      balanceHistory.push(balance);
+      if (balanceHistory.length > SPIN_HISTORY_SIZE * 3) {
+        balanceHistory = balanceHistory.slice(-SPIN_HISTORY_SIZE * 2);
+      }
+
+      if (autoMode) {
+        const totalBets = totalBetsSum();
+        if (totalBets > 0 && balance >= totalBets) {
+          startYellowFlash();
+          spinButton.textContent = "自动中";
+          autoSpinActive = true;
+          setTimeout(() => runSpin(), 800);
+          return;
+        }
+        autoMode = false;
+        autoButton.textContent = "正常";
+        autoButton.classList.remove("active");
+      }
+
+      clearAllBets();
+      startYellowFlash();
+      spinButton.textContent = "开始";
+    }
+
+    spinButton.addEventListener("click", () => {
+      if (isRunning) {
+        return;
+      }
+
+      sfx("button", 0.35);
+
+      if (spinButton.textContent === "确定") {
+        confirmScore();
+        return;
+      }
+
+      let totalBets = totalBetsSum();
+      if (totalBets === 0 && previousBets) {
+        const prevFruits = previousBets.fruits || {};
+        const prevSuits = previousBets.suits || {};
+        totalBets = Object.values(prevFruits).reduce((s, v) => s + v, 0) +
+          Object.values(prevSuits).reduce((s, v) => s + v, 0);
+        if (totalBets === 0) return;
+        if (balance < totalBets) return;
+
+        betConfigs.forEach((config) => {
+          betAmounts[config.key] = prevFruits[config.key] || 0;
+        });
+        suitBetConfigs.forEach((config) => {
+          suitBetAmounts[config.key] = prevSuits[config.key] || 0;
+        });
+        balance -= totalBets;
+        balanceDisplay.textContent = String(balance);
+
+        const fruitPanels = document.querySelectorAll("#betRow .bet-panel");
+        fruitPanels.forEach((panel, index) => {
+          const config = betConfigs[index];
+          if (!config) return;
+          const amount = panel.querySelector(".bet-amount");
+          if (amount) amount.value = String(betAmounts[config.key]);
+          panel.classList.toggle("has-bet", betAmounts[config.key] > 0);
+        });
+        const suitPanels = document.querySelectorAll("#suitBetRow .bet-panel");
+        suitPanels.forEach((panel, index) => {
+          const config = suitBetConfigs[index];
+          if (!config) return;
+          const amount = panel.querySelector(".bet-amount");
+          if (amount) amount.value = String(suitBetAmounts[config.key]);
+          panel.classList.toggle("has-bet", suitBetAmounts[config.key] > 0);
+        });
+      }
+
+      if (totalBets === 0) return;
+      runSpin();
+    });
+
+    if (chantButton) {
+      chantButton.addEventListener("click", () => {
+        if (isRunning) {
+          return;
+        }
+
+        forceChantSpin = true;
+        chantButton.textContent = "下把唱灯";
+      });
+    }
+
+    if (speedButton) {
+      speedButton.addEventListener("click", () => {
+        speedMultiplier = speedMultiplier === 1 ? 2 : 1;
+        speedButton.classList.toggle("active", speedMultiplier === 2);
+        speedButton.textContent = speedMultiplier === 2 ? "1倍速" : "2倍速";
+      });
+    }
+
+    document.getElementById("addBalanceBtn").addEventListener("click", () => {
+      balance += 1000;
+      balanceDisplay.textContent = String(balance);
+    });
+
+    autoButton.addEventListener("click", () => {
+      autoMode = !autoMode;
+      autoButton.textContent = autoMode ? "自动" : "正常";
+      autoButton.classList.toggle("active", autoMode);
+    });
+
+    function layoutCircles() {
+      placeOuterRing(outerCircles);
+      placeMiddleRing(middleCircles);
+      placeBottomControls(bottomCircles);
+    }
+
+    window.addEventListener("resize", layoutCircles);
+    window.addEventListener("load", layoutCircles);
+    loadPaytable();
+    layoutCircles();
+    buildSuitBetRow();
+    buildBetRow();
+    balanceDisplay.textContent = String(balance);
+  </script>
+</body>
+
+</html>

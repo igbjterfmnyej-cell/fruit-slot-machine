@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="clubGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2d8c2d"/>
+      <stop offset="50%" stop-color="#1a5c1a"/>
+      <stop offset="100%" stop-color="#0d3a0d"/>
+    </linearGradient>
+    <radialGradient id="clubShine" cx="35%" cy="30%" r="45%">
+      <stop offset="0%" stop-color="#66cc66" stop-opacity="0.5"/>
+      <stop offset="100%" stop-color="#1a5c1a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="50" cy="30" r="20" fill="url(#clubGrad)" stroke="#0a2e0a" stroke-width="2"/>
+  <circle cx="30" cy="52" r="20" fill="url(#clubGrad)" stroke="#0a2e0a" stroke-width="2"/>
+  <circle cx="70" cy="52" r="20" fill="url(#clubGrad)" stroke="#0a2e0a" stroke-width="2"/>
+  <path d="M44 58 C38 70 36 82 36 95 L64 95 C64 82 62 70 56 58Z" fill="url(#clubGrad)" stroke="#0a2e0a" stroke-width="2"/>
+  <circle cx="50" cy="30" r="20" fill="url(#clubShine)"/>
+  <circle cx="30" cy="52" r="20" fill="url(#clubShine)"/>
+  <circle cx="70" cy="52" r="20" fill="url(#clubShine)"/>
+</svg>

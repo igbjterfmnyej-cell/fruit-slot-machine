@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <circle cx="50" cy="50" r="35" fill="#3246d8" stroke="#fff4a3" stroke-width="6"/>
+  <path d="M50 16 L59 40 L85 40 L64 55 L72 80 L50 64 L28 80 L36 55 L15 40 L41 40 Z" fill="#ffd83d" stroke="#fff" stroke-width="3"/>
+  <text x="50" y="58" text-anchor="middle" fill="#8b2c09" font-family="Arial Black, Arial, sans-serif" font-size="28" font-weight="900">ALL</text>
+</svg>

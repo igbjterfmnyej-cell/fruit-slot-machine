@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <rect x="14" y="12" width="72" height="25" rx="6" fill="#101010" stroke="#f3d75b" stroke-width="5"/>
+  <rect x="14" y="63" width="72" height="25" rx="6" fill="#101010" stroke="#f3d75b" stroke-width="5"/>
+  <text x="50" y="31" text-anchor="middle" fill="#fff" font-family="Arial Black, Arial, sans-serif" font-size="18" font-weight="900">BAR</text>
+  <text x="50" y="82" text-anchor="middle" fill="#fff" font-family="Arial Black, Arial, sans-serif" font-size="18" font-weight="900">BAR</text>
+</svg>
